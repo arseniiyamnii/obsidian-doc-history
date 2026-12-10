@@ -1,0 +1,9 @@
+{
+	"id": "doc-history",
+	"name": "Doc History",
+	"version": "0.1.0",
+	"minAppVersion": "1.5.0",
+	"description": "Per-document git history with Claude/manual commits and GitLab-style diffs.",
+	"author": "Arsenii",
+	"isDesktopOnly": true
+}
