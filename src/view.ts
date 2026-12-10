@@ -9,6 +9,9 @@ import { renderMarkdownDiff } from "./md-diff";
 import type { InlineMode } from "./inline-diff";
 import { errText } from "./core";
 import type { CommitInfo } from "./core";
+import { homeIndex } from "./comments";
+import type { DocComment } from "./comments";
+import type { CommentSource, Entry } from "./comments-ui";
 
 export const VIEW_TYPE = "doc-history-view";
 
@@ -46,6 +49,10 @@ export class DocHistoryView extends ItemView {
 	private stats = new Map<string, Stats>();
 	private renderSeq = 0;
 	private mdComponent: Component | null = null;
+	private cmtRoot: HTMLElement | null = null;
+	private cmtMode: "md" | "d2h" = "md";
+	private cmtText = "";
+	private cmtEntries: Entry[] = [];
 
 	private headerEl!: HTMLElement;
 	private listEl!: HTMLElement;
@@ -67,6 +74,54 @@ export class DocHistoryView extends ItemView {
 
 	getViewType(): string {
 		return VIEW_TYPE;
+	}
+
+	commentSource(): CommentSource | null {
+		if (!this.filePath || !this.toHash) return null;
+		const n = this.versionNo(this.toHash);
+		return {
+			path: this.filePath,
+			label: `v${n} · ${this.isShowingHead() ? "последняя версия" : "старая версия"}`,
+			entries: () => this.cmtEntries,
+			top: (e) => (e.el && e.el.isConnected && e.el.isShown() ? e.el.getBoundingClientRect().top : null),
+			reveal: (c) => {
+				const e = this.cmtEntries.find((x) => x.c.id === c.id);
+				if (!e?.el?.isConnected) return false;
+				e.el.scrollIntoView({ block: "center", behavior: "smooth" });
+				e.el.addClass("dh-flash");
+				window.setTimeout(() => e.el?.removeClass("dh-flash"), 1200);
+				return true;
+			},
+		};
+	}
+
+	private decorateComments(): void {
+		const ui = this.plugin.commentsUi;
+		if (!ui || !this.cmtRoot || !this.filePath || !this.toHash || !this.cmtRoot.isConnected) this.cmtEntries = [];
+		else
+			this.cmtEntries = ui.decorateVersion(this.cmtRoot, this.filePath, this.cmtMode, this.cmtText, this.commits, this.toHash, (c) =>
+				void this.showFull(c),
+			);
+		ui?.schedulePanel(true);
+	}
+
+	async showComment(c: DocComment): Promise<void> {
+		if (this.filePath !== c.path) await this.setFile(c.path);
+		const target = this.commits[homeIndex(c, this.commits)];
+		if (!target) return;
+		this.toHash = target.hash;
+		this.fromHash = target.parent;
+		this.renderList();
+		this.renderBar();
+		await this.renderDiff();
+		void this.plugin.commentsUi?.focus(c.id);
+	}
+
+	private async showFull(c: DocComment): Promise<void> {
+		this.fullFile = true;
+		this.renderHeader();
+		await this.renderDiff();
+		void this.plugin.commentsUi?.focus(c.id);
 	}
 
 	getIcon(): string {
@@ -110,7 +165,8 @@ export class DocHistoryView extends ItemView {
 		this.register(this.plugin.onHistoryChange((p) => p === this.filePath && void this.reload(false)));
 		this.registerInterval(window.setInterval(() => void this.poll(), 2000));
 		const offComments = this.plugin.commentsUi?.onChange((data) => {
-			if (data && this.plugin.settings.renderMarkdown && this.isShowingHead() && !this.diffEl.contains(document.getSelection()?.anchorNode ?? null)) void this.renderDiff();
+			const sel = document.getSelection();
+			if (data && !(sel && !sel.isCollapsed && this.diffEl.contains(sel.anchorNode))) this.decorateComments();
 		});
 		if (offComments) this.register(offComments);
 		this.registerDomEvent(this.containerEl, "keydown", (e) => {
@@ -380,8 +436,10 @@ export class DocHistoryView extends ItemView {
 		if (!this.diffEl) return;
 		const seq = ++this.renderSeq;
 		this.metaEl.empty();
+		this.cmtRoot = null;
 		if (!this.toHash) {
 			this.diffEl.empty();
+			this.decorateComments();
 			return;
 		}
 		const to = this.commits.find((c) => c.hash === this.toHash);
@@ -420,8 +478,10 @@ export class DocHistoryView extends ItemView {
 		const fromLabel = this.fromHash ? `v${this.versionNo(this.fromHash)}` : "пусто";
 		const toLabel = `v${this.versionNo(this.toHash)}`;
 		this.diffEl.empty();
+		this.cmtText = b;
 		if (a === b) {
 			this.diffEl.createDiv({ cls: "dh-empty", text: "Нет изменений между выбранными версиями" });
+			this.decorateComments();
 			return;
 		}
 		setInlineMode(inlineMode);
@@ -439,11 +499,11 @@ export class DocHistoryView extends ItemView {
 			if (seq !== this.renderSeq) return;
 			this.diffEl.empty();
 			this.diffEl.appendChild(holder);
-			if (this.isShowingHead() && this.filePath) this.plugin.commentsUi?.decorateRendered(holder, this.filePath, this.diffEl);
-			else this.plugin.commentsUi?.dropMargin(this.diffEl);
+			this.cmtRoot = holder;
+			this.cmtMode = "md";
+			this.decorateComments();
 			return;
 		}
-		this.plugin.commentsUi?.dropMargin(this.diffEl);
 		const patch = hunks
 			? `--- ${name}\t${fromLabel}\n+++ ${name}\t${toLabel}\n${hunks}`
 			: createTwoFilesPatch(name, name, a, b, fromLabel, toLabel, { context });
@@ -457,6 +517,10 @@ export class DocHistoryView extends ItemView {
 			maxLineLengthHighlight: inlineMode === "none" ? 0 : 20000,
 			colorScheme: dark ? ColorSchemeType.DARK : ColorSchemeType.LIGHT,
 		});
+		this.cmtRoot = this.diffEl;
+		this.cmtMode = "d2h";
+		if (this.isShowingHead() && this.filePath) this.plugin.commentsUi?.bindLineComments(this.diffEl, this.filePath);
+		this.decorateComments();
 	}
 
 	private async restore(): Promise<void> {

@@ -29,6 +29,7 @@ export interface DocComment {
 	replies: Reply[];
 	deleted?: boolean;
 	quick?: number;
+	base?: Anchor;
 }
 
 export interface Anchor {
@@ -168,6 +169,7 @@ export class CommentStore {
 	update(id: string, patch: Partial<DocComment>): DocComment | null {
 		const c = this.get(id);
 		if (!c) return null;
+		if (patch.quote !== undefined && !c.base) c.base = { quote: c.quote, prefix: c.prefix, suffix: c.suffix, line: c.line };
 		return this.write({ ...c, ...patch });
 	}
 
@@ -312,4 +314,22 @@ export function locateLoose(src: string, quote: string, near?: number): Range | 
 
 export function renderedNeedle(quote: string): string {
 	return normalizeQuote(quote);
+}
+
+export function rawNeedle(quote: string): string {
+	return quote.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+export function homeIndex(c: DocComment, commits: { hash: string; time: number }[]): number {
+	if (!commits.length) return 0;
+	const i = c.commit ? commits.findIndex((x) => x.hash === c.commit) : -1;
+	if (i >= 0) return i;
+	for (let k = commits.length - 1; k >= 0; k--) if (commits[k].time >= c.created - 1000) return k;
+	return 0;
+}
+
+export function resolveInVersion(text: string, c: DocComment, home: boolean): Range | null {
+	const base = c.base ? { ...c, ...c.base } : null;
+	if (home && base) return resolveAnchor(text, base) ?? resolveAnchor(text, c);
+	return resolveAnchor(text, c) ?? (base ? resolveAnchor(text, base) : null);
 }
