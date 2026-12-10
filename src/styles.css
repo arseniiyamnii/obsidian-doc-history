@@ -428,3 +428,93 @@
 	text-align: right;
 	padding: 0 6px 0 0;
 }
+
+.dh-md {
+	padding: 8px 0 24px;
+	font-size: var(--font-text-size);
+	user-select: text;
+}
+
+.dh-md-block {
+	border-left: 3px solid transparent;
+	padding: 2px 16px;
+	margin: 4px 0;
+	border-radius: 0 4px 4px 0;
+}
+
+.dh-md-block > :first-child {
+	margin-top: 0;
+}
+
+.dh-md-block > :last-child {
+	margin-bottom: 0;
+}
+
+.dh-md-same {
+	opacity: 0.75;
+}
+
+.dh-md-del {
+	background: rgba(var(--color-red-rgb), 0.1);
+	border-left-color: var(--color-red);
+}
+
+.dh-md-del,
+.dh-md-del * {
+	text-decoration: line-through;
+	text-decoration-color: rgba(var(--color-red-rgb), 0.6);
+}
+
+.dh-md-ins {
+	background: rgba(var(--color-green-rgb), 0.1);
+	border-left-color: var(--color-green);
+}
+
+.dh-md-mod {
+	border-left-color: var(--color-yellow);
+}
+
+.dh-md del {
+	background: rgba(var(--color-red-rgb), 0.28);
+	text-decoration: line-through;
+	text-decoration-color: rgba(var(--color-red-rgb), 0.8);
+	border-radius: 2px;
+}
+
+.dh-md ins {
+	background: rgba(var(--color-green-rgb), 0.28);
+	text-decoration: none;
+	border-radius: 2px;
+}
+
+.dh-md tr.dh-whole-del td,
+.dh-md li.dh-whole-del,
+.dh-md p.dh-whole-del {
+	background: rgba(var(--color-red-rgb), 0.12);
+}
+
+.dh-md tr.dh-whole-ins td,
+.dh-md li.dh-whole-ins,
+.dh-md p.dh-whole-ins {
+	background: rgba(var(--color-green-rgb), 0.12);
+}
+
+.dh-md-gap {
+	margin: 6px 0;
+	padding: 4px 16px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	border: 1px dashed var(--background-modifier-border);
+	border-radius: 4px;
+	cursor: pointer;
+	text-align: center;
+}
+
+.dh-md-gap:hover {
+	color: var(--text-normal);
+	background: var(--background-modifier-hover);
+}
+
+.dh-md del + ins {
+	margin-left: 3px;
+}

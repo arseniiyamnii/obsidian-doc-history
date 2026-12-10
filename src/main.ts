@@ -15,6 +15,7 @@ export interface DocHistorySettings {
 	outputFormat: "side-by-side" | "line-by-line";
 	inlineMode: InlineMode;
 	lineAlgorithm: LineAlgorithm;
+	renderMarkdown: boolean;
 	gitBinary: string;
 }
 
@@ -29,6 +30,7 @@ const DEFAULT_SETTINGS: DocHistorySettings = {
 	outputFormat: "side-by-side",
 	inlineMode: "smart",
 	lineAlgorithm: "histogram",
+	renderMarkdown: false,
 	gitBinary: "git",
 };
 

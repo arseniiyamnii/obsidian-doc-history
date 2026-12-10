@@ -11,6 +11,10 @@ export function setInlineMode(m: InlineMode): void {
 	mode = m;
 }
 
+export function getInlineMode(): InlineMode {
+	return mode;
+}
+
 const TOKEN = /[\p{L}\p{M}\p{N}_]+|\r?\n|[^\S\r\n]+|./gsu;
 
 function tokenize(s: string): string[] {

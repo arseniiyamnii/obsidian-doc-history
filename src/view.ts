@@ -1,10 +1,11 @@
-import { ItemView, MarkdownView, Notice, TFile, ViewStateResult, WorkspaceLeaf, setIcon } from "obsidian";
+import { Component, ItemView, MarkdownView, Notice, TFile, ViewStateResult, WorkspaceLeaf, setIcon } from "obsidian";
 import { createTwoFilesPatch, diffLines } from "diff";
 import { html as diffHtml } from "diff2html";
 import { ColorSchemeType } from "diff2html/lib/types";
 import type DocHistoryPlugin from "./main";
 import type { LineAlgorithm } from "./main";
 import { setInlineMode } from "./inline-diff";
+import { renderMarkdownDiff } from "./md-diff";
 import type { InlineMode } from "./inline-diff";
 import { errText } from "./core";
 import type { CommitInfo } from "./core";
@@ -44,6 +45,7 @@ export class DocHistoryView extends ItemView {
 	private contents = new Map<string, string>();
 	private stats = new Map<string, Stats>();
 	private renderSeq = 0;
+	private mdComponent: Component | null = null;
 
 	private headerEl!: HTMLElement;
 	private listEl!: HTMLElement;
@@ -176,7 +178,17 @@ export class DocHistoryView extends ItemView {
 		if (this.commits.length) title.createSpan({ cls: "dh-count", text: plural(this.commits.length, ["версия", "версии", "версий"]) });
 
 		const ctrl = h.createDiv({ cls: "dh-controls" });
+		const settings = this.plugin.settings;
+		const md = ctrl.createEl("button", { text: "Markdown", cls: settings.renderMarkdown ? "is-active" : "" });
+		md.setAttr("aria-label", "Показывать diff отрендеренным markdown");
+		md.onclick = async () => {
+			settings.renderMarkdown = !settings.renderMarkdown;
+			await this.plugin.saveSettings();
+			this.renderHeader();
+			void this.renderDiff();
+		};
 		const seg = ctrl.createDiv({ cls: "dh-seg" });
+		if (settings.renderMarkdown) seg.hide();
 		for (const [fmt, label] of [
 			["side-by-side", "Side-by-side"],
 			["line-by-line", "Inline"],
@@ -188,7 +200,6 @@ export class DocHistoryView extends ItemView {
 				void this.renderDiff();
 			};
 		}
-		const settings = this.plugin.settings;
 		const inlineSel = ctrl.createEl("select", { cls: "dropdown dh-select" });
 		inlineSel.setAttr("aria-label", "Подсветка изменений внутри строки");
 		for (const [v, label] of INLINE_MODES) inlineSel.createEl("option", { value: v, text: label });
@@ -202,6 +213,7 @@ export class DocHistoryView extends ItemView {
 		algoSel.setAttr("aria-label", "Алгоритм сравнения строк (git diff --diff-algorithm)");
 		for (const [v, label] of LINE_ALGORITHMS) algoSel.createEl("option", { value: v, text: label });
 		algoSel.value = settings.lineAlgorithm;
+		if (settings.renderMarkdown) algoSel.hide();
 		algoSel.onchange = async () => {
 			settings.lineAlgorithm = algoSel.value as LineAlgorithm;
 			await this.plugin.saveSettings();
@@ -370,7 +382,7 @@ export class DocHistoryView extends ItemView {
 		const { inlineMode, lineAlgorithm } = this.plugin.settings;
 		const context = this.fullFile ? 1e6 : 3;
 		let hunks: string | null = null;
-		if (this.fromHash && lineAlgorithm !== "myers" && a !== b) {
+		if (this.fromHash && lineAlgorithm !== "myers" && a !== b && !this.plugin.settings.renderMarkdown) {
 			try {
 				hunks = await this.plugin.history.diffCommits(this.fromHash, this.toHash, lineAlgorithm, context);
 			} catch (e) {
@@ -404,11 +416,27 @@ export class DocHistoryView extends ItemView {
 			this.diffEl.createDiv({ cls: "dh-empty", text: "Нет изменений между выбранными версиями" });
 			return;
 		}
+		setInlineMode(inlineMode);
+		if (this.plugin.settings.renderMarkdown) {
+			if (this.mdComponent) this.removeChild(this.mdComponent);
+			const comp = new Component();
+			this.addChild(comp);
+			this.mdComponent = comp;
+			const holder = createDiv();
+			await renderMarkdownDiff(this.app, comp, holder, a, b, name, this.fullFile, () => {
+				this.fullFile = true;
+				this.renderHeader();
+				void this.renderDiff();
+			});
+			if (seq !== this.renderSeq) return;
+			this.diffEl.empty();
+			this.diffEl.appendChild(holder);
+			return;
+		}
 		const patch = hunks
 			? `--- ${name}\t${fromLabel}\n+++ ${name}\t${toLabel}\n${hunks}`
 			: createTwoFilesPatch(name, name, a, b, fromLabel, toLabel, { context });
 		const dark = document.body.classList.contains("theme-dark");
-		setInlineMode(inlineMode);
 		this.diffEl.innerHTML = diffHtml(patch, {
 			outputFormat: this.format,
 			drawFileList: false,
