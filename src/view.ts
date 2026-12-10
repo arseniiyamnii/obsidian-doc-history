@@ -61,6 +61,10 @@ export class DocHistoryView extends ItemView {
 		this.format = plugin.settings.outputFormat;
 	}
 
+	isShowingHead(): boolean {
+		return !!this.toHash && this.toHash === this.lastHead;
+	}
+
 	getViewType(): string {
 		return VIEW_TYPE;
 	}
@@ -105,6 +109,10 @@ export class DocHistoryView extends ItemView {
 		this.registerEvent(this.app.vault.on("rename", (f, old) => old === this.filePath && void this.setFile(f.path)));
 		this.register(this.plugin.onHistoryChange((p) => p === this.filePath && void this.reload(false)));
 		this.registerInterval(window.setInterval(() => void this.poll(), 2000));
+		const offComments = this.plugin.commentsUi?.onChange((data) => {
+			if (data && this.plugin.settings.renderMarkdown && this.isShowingHead() && !this.diffEl.contains(document.getSelection()?.anchorNode ?? null)) void this.renderDiff();
+		});
+		if (offComments) this.register(offComments);
 		this.registerDomEvent(this.containerEl, "keydown", (e) => {
 			if ((e.target as HTMLElement).tagName === "SELECT") return;
 			if (e.key === "ArrowLeft") this.step(1);
@@ -431,6 +439,7 @@ export class DocHistoryView extends ItemView {
 			if (seq !== this.renderSeq) return;
 			this.diffEl.empty();
 			this.diffEl.appendChild(holder);
+			if (this.isShowingHead() && this.filePath) this.plugin.commentsUi?.decorateRendered(holder, this.filePath);
 			return;
 		}
 		const patch = hunks

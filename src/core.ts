@@ -2,6 +2,7 @@ import { spawn } from "child_process";
 import { createHash } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
+import { CommentStore, DocComment } from "./comments";
 
 export const HISTORY_DIR = ".doc-history";
 export const PLUGIN_ID = "doc-history";
@@ -50,6 +51,8 @@ export interface SyncReport {
 	forced: string[];
 	conflicts: string[];
 	errors: string[];
+	commentsPulled?: number;
+	commentsPushed?: boolean;
 }
 
 export const DEFAULT_OPTIONS: HistoryOptions = {
@@ -368,7 +371,75 @@ export class DocHistory {
 			await this.git(["update-ref", "-d", this.refFor(oldPath), head]);
 			const name = this.refFor(oldPath).slice(this.opts.refPrefix.length);
 			fs.appendFileSync(this.tombstonesFile, `${name}\t${head}\n`);
+		}).finally(() => this.comments().rename(oldPath, newPath));
+	}
+
+	comments(): CommentStore {
+		return new CommentStore(this.gitDir);
+	}
+
+	private async syncComments(report: SyncReport): Promise<void> {
+		const ref = "refs/meta/comments";
+		const tracking = "refs/doc-remote-meta/comments";
+		const store = this.comments();
+		await this.git(["fetch", "-q", "origin", `+${ref}:${tracking}`]).catch(async () => {
+			await this.git(["update-ref", "-d", tracking]).catch(() => undefined);
 		});
+		const remote = (await this.git(["rev-parse", "--verify", "-q", `${tracking}^{commit}`]).catch(() => "")).trim() || null;
+		let pulled = 0;
+		if (remote) {
+			const ls = await this.git(["ls-tree", "-z", remote]);
+			for (const entry of ls.split("\0").filter(Boolean)) {
+				const [meta, name] = entry.split("\t");
+				if (!name.endsWith(".json")) continue;
+				const raw = await this.git(["cat-file", "blob", meta.split(" ")[2]]);
+				const rc = JSON.parse(raw) as DocComment;
+				const lc = store.get(rc.id);
+				if (!lc || lc.updated < rc.updated) {
+					store.writeRaw(rc.id, raw);
+					pulled++;
+				}
+			}
+		}
+		report.commentsPulled = pulled;
+		let names: string[] = [];
+		try {
+			names = fs.readdirSync(store.dir).filter((n) => n.endsWith(".json"));
+		} catch {
+			names = [];
+		}
+		if (!names.length && !remote) return;
+		const shas = names.length
+			? (await this.git(["hash-object", "-w", "--", ...names.map((n) => path.join(store.dir, n))])).trim().split("\n")
+			: [];
+		const indexFile = path.join(this.gitDir, `tmp-index-comments-${process.pid}-${Date.now()}`);
+		let tree: string;
+		try {
+			const env = { GIT_INDEX_FILE: indexFile };
+			const info = names.map((n, i) => `100644 ${shas[i]}\t${n}\n`).join("");
+			if (info) await this.git(["update-index", "--add", "--index-info"], info, env);
+			tree = (await this.git(["write-tree"], undefined, env)).trim();
+		} finally {
+			fs.rmSync(indexFile, { force: true });
+		}
+		const remoteTree = remote ? (await this.git(["rev-parse", `${remote}^{tree}`])).trim() : null;
+		if (tree === remoteTree) {
+			await this.git(["update-ref", ref, remote!]);
+			return;
+		}
+		const env = {
+			GIT_AUTHOR_NAME: this.opts.manualAuthor,
+			GIT_AUTHOR_EMAIL: "me@doc-history.local",
+			GIT_COMMITTER_NAME: this.opts.manualAuthor,
+			GIT_COMMITTER_EMAIL: "me@doc-history.local",
+		};
+		const args = ["commit-tree", tree];
+		if (remote) args.push("-p", remote);
+		const commit = (await this.git(args, "comments\n", env)).trim();
+		await this.git(["update-ref", ref, commit]);
+		await this.git(["push", "-q", "origin", `${ref}:${ref}`]);
+		await this.git(["update-ref", tracking, commit]);
+		report.commentsPushed = true;
 	}
 
 	private get tombstonesFile(): string {
@@ -520,6 +591,11 @@ export class DocHistory {
 				await this.git(["fetch", "-q", "--prune", "origin", `+${local}*:${tracking}*`]).catch(() => undefined);
 			}
 			this.writeTombstones(tombs);
+			try {
+				await this.syncComments(report);
+			} catch (e) {
+				report.errors.push(`comments: ${errText(e)}`);
+			}
 			return report;
 		});
 	}

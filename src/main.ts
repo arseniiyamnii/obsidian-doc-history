@@ -4,6 +4,7 @@ import * as path from "path";
 import { DEFAULT_OPTIONS, DocHistory, HISTORY_DIR, SyncReport, errText } from "./core";
 import { isTracked } from "./tracked";
 import { DocHistoryView, VIEW_TYPE } from "./view";
+import { CommentsUi } from "./comments-ui";
 import type { InlineMode } from "./inline-diff";
 
 export interface DocHistorySettings {
@@ -37,6 +38,7 @@ const DEFAULT_SETTINGS: DocHistorySettings = {
 export default class DocHistoryPlugin extends Plugin {
 	settings!: DocHistorySettings;
 	history!: DocHistory;
+	commentsUi!: CommentsUi;
 	private timers = new Map<string, number>();
 	private syncTimer: number | null = null;
 	private listeners = new Set<(relPath: string) => void>();
@@ -90,10 +92,13 @@ export default class DocHistoryPlugin extends Plugin {
 			if (f) this.ensureBase(f);
 		});
 		this.addSettingTab(new DocHistorySettingTab(this.app, this));
+		this.commentsUi = new CommentsUi(this);
+		this.commentsUi.load();
 		this.scheduleAutoSync();
 	}
 
 	onunload(): void {
+		this.commentsUi?.unload();
 		for (const t of this.timers.values()) window.clearTimeout(t);
 		if (this.syncTimer) window.clearInterval(this.syncTimer);
 	}
@@ -215,6 +220,7 @@ export default class DocHistoryPlugin extends Plugin {
 				r.pulled.length && `получено: ${r.pulled.length}`,
 				r.forced.length && `перезаписано (amend): ${r.forced.length}`,
 				r.conflicts.length && `конфликтов: ${r.conflicts.length}`,
+				r.commentsPulled && `комментариев получено: ${r.commentsPulled}`,
 			].filter(Boolean);
 			if (r.conflicts.length || r.errors.length) {
 				new Notice(`Doc History sync: ${parts.join(", ")}${r.errors.length ? "\n" + r.errors.join("\n") : ""}`, 10000);
@@ -222,6 +228,7 @@ export default class DocHistoryPlugin extends Plugin {
 				new Notice(`Doc History sync: ${parts.join(", ") || "всё актуально"}`);
 			}
 			for (const n of [...r.pulled, ...r.forced]) this.notify(n);
+			if (r.commentsPulled) this.commentsUi?.changed();
 			return r;
 		} catch (e) {
 			new Notice(`Doc History sync: ${errText(e)}`, 10000);

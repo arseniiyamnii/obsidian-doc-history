@@ -30,7 +30,7 @@ const plugin = {
 	format: "cjs",
 	platform: "node",
 	target: "es2020",
-	external: ["obsidian", "electron", ...builtinModules],
+	external: ["obsidian", "electron", "@codemirror/state", "@codemirror/view", ...builtinModules],
 	logLevel: "info",
 	sourcemap: watch ? "inline" : false,
 	plugins: [cssPlugin, inlineDiffPlugin],

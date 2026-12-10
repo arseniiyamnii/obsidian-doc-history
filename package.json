@@ -1,6 +1,6 @@
 {
   "name": "obsidian-doc-history",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
     "@types/node": "^26.6.11",
     "diff": "^9.0.0",
     "diff2html": "^3.8.14",

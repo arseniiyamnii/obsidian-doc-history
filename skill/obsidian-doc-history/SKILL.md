@@ -1,6 +1,6 @@
 ---
 name: obsidian-doc-history
-description: Use whenever editing or creating .md files inside an Obsidian vault that has a `.doc-history/` directory (Doc History plugin) — explains how to make edits so they show up in the document's history as one clean "Claude" commit per user request, especially when editing via Bash (sed, awk, python, scripts, mv) instead of Write/Edit. Also use when asked to show a document's history or to sync it.
+description: Use whenever editing or creating .md files inside an Obsidian vault that has a `.doc-history/` directory (Doc History plugin) — explains how to make edits so they show up in the document's history as one clean "Claude" commit per user request, especially when editing via Bash (sed, awk, python, scripts, mv) instead of Write/Edit. Also use when asked to show a document's history or to sync it, and whenever the user asks to go through / address / answer comments ("комментарии", "замечания", "разбери комменты", "ответь на комментарии") on such a document.
 ---
 
 # Правки документов в vault с Doc History
@@ -48,9 +48,37 @@ doc-history end "<file1>" "<file2>"
 - Переименовывать только через `doc-history mv "<old>" "<new>"`: он переносит историю на новый путь и двигает файл. Обычный `mv` оставит историю под старым путём, а новый файл начнёт её с нуля.
 - Удаление файла историю не удаляет.
 
+## Комментарии (ревью)
+
+Пользователь оставляет комментарии к фрагментам документа: в редакторе, в режиме чтения и в Markdown-diff плагина. Комментарии хранятся отдельно от текста в `.doc-history/comments/`. В самом `.md` их нет, поэтому `Read` их не покажет.
+
+Если пользователь просит разобрать комментарии или замечания к документу (или просто «посмотри комменты»):
+
+```bash
+doc-history comments "<file>"            # открытые: #id, строка, «цитата», текст и ответы
+doc-history comments "<file>" --all      # включая решённые
+doc-history comments "<file>" --json     # то же для разбора скриптом
+```
+
+Порядок работы:
+1. Прочитай все открытые комментарии и документ.
+2. Внеси правки как обычно: Write/Edit, или Bash через `doc-history edit`/`begin`/`end`. Все правки по комментариям в одном запросе дадут один коммит Claude.
+3. По каждому комментарию:
+   - замечание исправлено: `doc-history resolve "<file>" <id> -m "что сделано, коротко"`;
+   - нужен ответ или уточнение, но правки нет или она неполная: `doc-history reply "<file>" <id> -m "вопрос или ответ"`, без resolve;
+   - не согласен с замечанием: `reply` с аргументами, без resolve. Решает пользователь.
+4. В ответе пользователю — короткая сводка: что решено, что осталось открытым и почему.
+
+Правила:
+- Не решай (`resolve`) комментарий, если правка не сделана или сделана не полностью.
+- Если пользователь пишет в треде комментария, отвечай в том же треде через `reply`.
+- `id` можно сокращать до однозначного префикса: `#0c49` → `0c49`.
+- Свой комментарий к месту в документе (например, «здесь нужны данные от тебя»): `doc-history comment "<file>" --quote "<точный фрагмент>" -m "текст"`, или `--line <n>`. Используй это, только если пользователь просил отмечать вопросы комментариями.
+- `doc-history mv` переносит комментарии вместе с документом.
+
 ## Чего не делать
 
-- Не трогай `.doc-history/` руками (git-команды, удаление, правка lock-файлов).
+- Не трогай `.doc-history/` руками: git-команды, удаление, правка lock-файлов и JSON комментариев. Комментарии — только через `doc-history comments/reply/resolve/comment`.
 - Не создавай отдельный файл-копию «v2» ради сравнения — для этого и есть история.
 
 ## Посмотреть историю из терминала

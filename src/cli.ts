@@ -4,6 +4,7 @@ import * as os from "os";
 import * as path from "path";
 import { DEFAULT_OPTIONS, DocHistory, Kind, PLUGIN_ID } from "./core";
 import { isTracked } from "./tracked";
+import { DocComment, lineAt, locateLoose, makeAnchor, resolveAnchor } from "./comments";
 
 interface HookInput {
 	session_id?: string;
@@ -210,6 +211,41 @@ async function end(files: string[]): Promise<void> {
 	}
 }
 
+function flag(args: string[], name: string): string | undefined {
+	const i = args.indexOf(name);
+	if (i < 0) return undefined;
+	const v = args[i + 1];
+	args.splice(i, 2);
+	return v;
+}
+
+function bool(args: string[], name: string): boolean {
+	const i = args.indexOf(name);
+	if (i < 0) return false;
+	args.splice(i, 1);
+	return true;
+}
+
+function fmtComment(c: DocComment, text: string): string {
+	const r = resolveAnchor(text, c);
+	const where = r ? `L${lineAt(text, r.from) + 1}` : "фрагмент не найден";
+	const q = c.quote.replace(/\s+/g, " ");
+	const lines = [
+		`#${c.id} [${c.status === "open" ? "открыт" : "решён"}] ${where} «${q.length > 160 ? q.slice(0, 159) + "…" : q}»`,
+		`  ${c.author}: ${c.text.replace(/\n/g, "\n    ")}`,
+	];
+	for (const rp of c.replies) lines.push(`  ↳ ${rp.author}: ${rp.text.replace(/\n/g, "\n    ")}`);
+	return lines.join("\n");
+}
+
+function docComment(rest: string[]): { doc: NonNullable<ReturnType<typeof resolveDoc>>; c: DocComment } {
+	const doc = resolveDoc(rest[0]);
+	if (!doc) throw new Error("not a tracked document");
+	const c = doc.history.comments().find(doc.rel, (rest[1] || "").replace(/^#/, ""));
+	if (!c) throw new Error(`comment ${rest[1]} not found in ${doc.rel}`);
+	return { doc, c };
+}
+
 async function main(): Promise<void> {
 	const [cmd, ...rest] = process.argv.slice(2);
 	if (cmd === "hook") {
@@ -253,6 +289,63 @@ async function main(): Promise<void> {
 		await end(a.files);
 		process.exit(r.status ?? 1);
 	}
+	if (cmd === "comments") {
+		const args = [...rest];
+		const all = bool(args, "--all");
+		const json = bool(args, "--json");
+		const doc = resolveDoc(args[0]);
+		if (!doc) throw new Error("not a tracked document");
+		const text = fs.readFileSync(path.join(doc.history.vaultRoot, doc.rel), "utf8");
+		const list = doc.history
+			.comments()
+			.forPath(doc.rel)
+			.filter((c) => all || c.status === "open")
+			.map((c) => ({ c, r: resolveAnchor(text, c) }))
+			.sort((x, y) => (x.r?.from ?? Infinity) - (y.r?.from ?? Infinity));
+		if (json) {
+			console.log(JSON.stringify(list.map(({ c, r }) => ({ ...c, line: r ? lineAt(text, r.from) + 1 : null, found: !!r })), null, 2));
+		} else if (!list.length) {
+			console.log(all ? "комментариев нет" : "открытых комментариев нет");
+		} else {
+			console.log(list.map(({ c }) => fmtComment(c, text)).join("\n\n"));
+		}
+		return;
+	}
+	if (cmd === "reply" || cmd === "resolve" || cmd === "reopen") {
+		const args = [...rest];
+		const msg = flag(args, "-m") ?? "";
+		const resolve = cmd === "resolve" || bool(args, "--resolve") ? true : cmd === "reopen" ? false : undefined;
+		const { doc, c } = docComment(args);
+		if (cmd === "reply" && !msg.trim()) throw new Error("usage: doc-history reply <file> <id> -m <text> [--resolve]");
+		doc.history.comments().reply(c.id, msg, DEFAULT_OPTIONS.claudeAuthor, "claude", resolve);
+		console.log(`#${c.id}: ${resolve === true ? "решён" : resolve === false ? "открыт" : "ответ добавлен"}`);
+		return;
+	}
+	if (cmd === "comment") {
+		const args = [...rest];
+		const msg = flag(args, "-m");
+		const quote = flag(args, "--quote");
+		const lineArg = flag(args, "--line");
+		const doc = resolveDoc(args[0]);
+		if (!doc || !msg || (!quote && !lineArg)) throw new Error("usage: doc-history comment <file> (--quote <text> | --line <n>) -m <text>");
+		const text = fs.readFileSync(path.join(doc.history.vaultRoot, doc.rel), "utf8");
+		let from: number;
+		let to: number;
+		if (quote) {
+			const at = text.indexOf(quote);
+			const r = at >= 0 ? { from: at, to: at + quote.length } : locateLoose(text, quote);
+			if (!r) throw new Error("quote not found in document");
+			({ from, to } = r);
+		} else {
+			const lines = text.split("\n");
+			const n = Math.max(1, Math.min(lines.length, Number(lineArg)));
+			from = lines.slice(0, n - 1).reduce((a, l) => a + l.length + 1, 0);
+			to = from + lines[n - 1].length;
+		}
+		const c = doc.history.comments().create(doc.rel, makeAnchor(text, from, to), msg, DEFAULT_OPTIONS.claudeAuthor, "claude", (await doc.history.head(doc.rel)) ?? undefined);
+		console.log(`#${c.id}`);
+		return;
+	}
 	if (cmd === "mv") {
 		const [from, to] = rest;
 		const doc = resolveDoc(from);
@@ -290,6 +383,10 @@ async function main(): Promise<void> {
 			"  doc-history edit <file...> [-m msg] -- cmd  begin + команда + end",
 			"  doc-history mv <old> <new>                  переименовать с сохранением истории",
 			"  doc-history status <file> | log <file> | sync [vault]",
+			"  doc-history comments <file> [--all] [--json] комментарии к документу (по умолчанию открытые)",
+			"  doc-history reply <file> <id> -m <text> [--resolve]",
+			"  doc-history resolve <file> <id> [-m <text>]  | reopen <file> <id> [-m <text>]",
+			"  doc-history comment <file> (--quote <text> | --line <n>) -m <text>",
 			"  doc-history snapshot <file> [kind] [message] [turn]",
 			"  doc-history hook <Event>                     (для хуков Claude Code)",
 		].join("\n"),
