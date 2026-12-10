@@ -57,3 +57,11 @@ Obsidian запускается с `--remote-debugging-port=9233`, затем:
 node scripts/cdp.mjs eval 'return app.vault.getName()'
 node scripts/cdp.mjs shot /tmp/shot.png
 ```
+
+## Flatpak и SSH
+
+Obsidian из flatpak использует свой ssh, который строже к правам `~/.ssh/config` (например, отказывается работать с group-writable файлом из dotfiles). Если sync падает с `Bad owner or permissions`, ключи всё равно доступны через проброшенный ssh-agent, и достаточно отключить конфиг только для репо истории:
+
+```
+GIT_DIR=<vault>/.doc-history git config core.sshCommand 'ssh -F /dev/null'
+```
