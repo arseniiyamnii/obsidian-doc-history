@@ -547,24 +547,58 @@
 	position: fixed;
 	z-index: var(--layer-popover);
 	display: flex;
-	align-items: center;
-	gap: 6px;
-	padding: 4px 10px;
+	gap: 2px;
+	padding: 2px;
 	font-size: var(--font-ui-smaller);
 	background: var(--background-primary);
 	border: 1px solid var(--background-modifier-border);
 	border-radius: var(--radius-m);
 	box-shadow: var(--shadow-s);
+}
+
+.dh-cmt-float-btn {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 3px 9px;
+	border-radius: var(--radius-s);
 	cursor: pointer;
 }
 
-.dh-cmt-float:hover {
+.dh-cmt-float-btn:hover {
 	background: var(--background-modifier-hover);
 }
 
 .dh-cmt-float svg {
 	width: 14px;
 	height: 14px;
+}
+
+.dh-cmt-num {
+	display: inline-block;
+	vertical-align: super;
+	margin-left: 2px;
+	padding: 0 5px;
+	min-width: 1.4em;
+	text-align: center;
+	font-size: 0.7em;
+	font-weight: 700;
+	line-height: 1.5;
+	border-radius: 0.8em;
+	background: rgba(var(--color-yellow-rgb), 0.85);
+	color: var(--text-on-accent, #000);
+	cursor: pointer;
+	user-select: none;
+}
+
+.dh-cmt-badge {
+	display: inline-block;
+	margin-bottom: 4px;
+	padding: 0 6px;
+	font-size: var(--font-ui-smaller);
+	font-weight: 600;
+	border-radius: var(--radius-s);
+	background: rgba(var(--color-yellow-rgb), 0.25);
 }
 
 .dh-cmt-panel {

@@ -231,7 +231,7 @@ function fmtComment(c: DocComment, text: string): string {
 	const where = r ? `L${lineAt(text, r.from) + 1}` : "фрагмент не найден";
 	const q = c.quote.replace(/\s+/g, " ");
 	const lines = [
-		`#${c.id} [${c.status === "open" ? "открыт" : "решён"}] ${where} «${q.length > 160 ? q.slice(0, 159) + "…" : q}»`,
+		`#${c.id}${c.quick ? ` (пометка ${c.quick})` : ""} [${c.status === "open" ? "открыт" : "решён"}] ${where} «${q.length > 160 ? q.slice(0, 159) + "…" : q}»`,
 		`  ${c.author}: ${c.text.replace(/\n/g, "\n    ")}`,
 	];
 	for (const rp of c.replies) lines.push(`  ↳ ${rp.author}: ${rp.text.replace(/\n/g, "\n    ")}`);

@@ -28,6 +28,7 @@ export interface DocComment {
 	status: "open" | "resolved";
 	replies: Reply[];
 	deleted?: boolean;
+	quick?: number;
 }
 
 export interface Anchor {
@@ -104,7 +105,16 @@ export class CommentStore {
 		}
 	}
 
+	nextQuick(relPath: string): number {
+		return this.all(true).reduce((n, c) => (c.path === relPath && c.quick ? Math.max(n, c.quick) : n), 0) + 1;
+	}
+
 	find(relPath: string, idPrefix: string): DocComment | null {
+		const num = idPrefix.match(/^(?:п|p|n)?(\d{1,4})$/i);
+		if (num) {
+			const q = this.forPath(relPath).find((c) => c.quick === Number(num[1]));
+			if (q) return q;
+		}
 		const hits = this.forPath(relPath).filter((c) => c.id.startsWith(idPrefix));
 		return hits.length === 1 ? hits[0] : null;
 	}
@@ -129,9 +139,10 @@ export class CommentStore {
 		fs.renameSync(tmp, this.file(id));
 	}
 
-	create(relPath: string, anchor: Anchor, text: string, author: string, who: Who, commit?: string): DocComment {
+	create(relPath: string, anchor: Anchor, text: string, author: string, who: Who, commit?: string, quick?: number): DocComment {
 		const now = Date.now();
 		return this.write({
+			...(quick ? { quick } : {}),
 			id: newId(),
 			path: relPath,
 			...anchor,

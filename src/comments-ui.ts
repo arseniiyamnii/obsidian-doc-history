@@ -1,5 +1,5 @@
-import { RangeSetBuilder, StateEffect } from "@codemirror/state";
-import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate } from "@codemirror/view";
+import { StateEffect } from "@codemirror/state";
+import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";
 import { App, ItemView, MarkdownView, Modal, Notice, TFile, WorkspaceLeaf, editorInfoField, setIcon } from "obsidian";
 import type DocHistoryPlugin from "./main";
 import { CommentStore, DocComment, Range, lineAt, locateLoose, makeAnchor, renderedNeedle, resolveAnchor } from "./comments";
@@ -7,6 +7,27 @@ import { CommentStore, DocComment, Range, lineAt, locateLoose, makeAnchor, rende
 export const COMMENTS_VIEW = "doc-history-comments";
 const refreshEffect = StateEffect.define<null>();
 const DROP = "*_~=`[]|#>\\!^";
+
+class QuickNum extends WidgetType {
+	constructor(
+		readonly n: number,
+		readonly id: string,
+	) {
+		super();
+	}
+
+	eq(o: QuickNum): boolean {
+		return o.n === this.n && o.id === this.id;
+	}
+
+	toDOM(): HTMLElement {
+		return createSpan({ cls: "dh-cmt-num", text: String(this.n), attr: { "data-dh-cmt": this.id } });
+	}
+
+	ignoreEvent(): boolean {
+		return false;
+	}
+}
 
 export class CommentsUi {
 	private version = -1;
@@ -36,7 +57,17 @@ export class CommentsUi {
 			id: "comment-selection",
 			name: "Комментировать выделение",
 			checkCallback: (checking) => {
-				const target = this.selectionTarget();
+				const target = this.selectionTarget(false);
+				if (!target) return false;
+				if (!checking) void target();
+				return true;
+			},
+		});
+		p.addCommand({
+			id: "quick-comment",
+			name: "Быстрокоммент (пометка с номером)",
+			checkCallback: (checking) => {
+				const target = this.selectionTarget(true);
 				if (!target) return false;
 				if (!checking) void target();
 				return true;
@@ -46,12 +77,10 @@ export class CommentsUi {
 			this.app.workspace.on("editor-menu", (menu, editor, info) => {
 				const file = info.file;
 				if (!file || !p.tracked(file.path)) return;
-				menu.addItem((item) =>
-					item
-						.setTitle("Комментировать")
-						.setIcon("message-square-plus")
-						.onClick(() => void this.commentEditor(file, editor.getValue(), editor.posToOffset(editor.getCursor("from")), editor.posToOffset(editor.getCursor("to")))),
-				);
+				const run = (quick: boolean) =>
+					void this.commentEditor(file, editor.getValue(), editor.posToOffset(editor.getCursor("from")), editor.posToOffset(editor.getCursor("to")), quick);
+				menu.addItem((item) => item.setTitle("Комментировать").setIcon("message-square-plus").onClick(() => run(false)));
+				menu.addItem((item) => item.setTitle("Быстрокоммент").setIcon("hash").onClick(() => run(true)));
 			}),
 		);
 		p.registerEvent(this.app.workspace.on("active-leaf-change", () => this.trackActive()));
@@ -149,15 +178,14 @@ export class CommentsUi {
 						return;
 					}
 					const text = view.state.doc.toString();
-					const marks: { from: number; to: number; id: string }[] = [];
+					const decos = [];
 					for (const c of ui.forPath(path, false)) {
 						const r = this.mapped.get(c.id) ?? resolveAnchor(text, c);
-						if (r && r.to > r.from && r.to <= text.length) marks.push({ ...r, id: c.id });
+						if (!r || r.to <= r.from || r.to > text.length) continue;
+						decos.push(Decoration.mark({ class: "dh-cmt-hl", attributes: { "data-dh-cmt": c.id } }).range(r.from, r.to));
+						if (c.quick) decos.push(Decoration.widget({ widget: new QuickNum(c.quick, c.id), side: 1 }).range(r.to));
 					}
-					marks.sort((a, b) => a.from - b.from || a.to - b.to);
-					const b = new RangeSetBuilder<Decoration>();
-					for (const m of marks) b.add(m.from, m.to, Decoration.mark({ class: "dh-cmt-hl", attributes: { "data-dh-cmt": m.id } }));
-					this.decorations = b.finish();
+					this.decorations = Decoration.set(decos, true);
 				}
 
 				update(u: ViewUpdate): void {
@@ -281,6 +309,7 @@ export class CommentsUi {
 			const to = k === ei ? Math.min(end.off + 1, node.data.length) : node.data.length;
 			if (to > from && node.data.slice(from, to).trim()) segments.push({ node, from, to });
 		}
+		let last: HTMLElement | null = null;
 		for (const s of segments) {
 			let node = s.node;
 			if (s.from > 0) node = node.splitText(s.from);
@@ -289,6 +318,15 @@ export class CommentsUi {
 			node.parentNode!.insertBefore(span, node);
 			span.appendChild(node);
 			span.onclick = (e) => {
+				e.preventDefault();
+				void this.focus(c.id);
+			};
+			last = span;
+		}
+		if (last && c.quick) {
+			const num = createSpan({ cls: "dh-cmt-num", text: String(c.quick), attr: { "data-dh-cmt": c.id } });
+			last.after(num);
+			num.onclick = (e) => {
 				e.preventDefault();
 				void this.focus(c.id);
 			};
@@ -308,16 +346,16 @@ export class CommentsUi {
 		return text ? { text, container } : null;
 	}
 
-	private selectionTarget(): (() => Promise<void>) | null {
+	private selectionTarget(quick: boolean): (() => Promise<void>) | null {
 		const md = this.app.workspace.getActiveViewOfType(MarkdownView);
 		if (md?.file && md.getMode() === "source") {
 			const e = md.editor;
 			const file = md.file;
-			return () => this.commentEditor(file, e.getValue(), e.posToOffset(e.getCursor("from")), e.posToOffset(e.getCursor("to")));
+			return () => this.commentEditor(file, e.getValue(), e.posToOffset(e.getCursor("from")), e.posToOffset(e.getCursor("to")), quick);
 		}
 		const rendered = this.selectedRenderedText();
 		const path = rendered ? this.pathForContainer(rendered.container) : null;
-		if (rendered && path) return () => this.commentRendered(path, rendered.text);
+		if (rendered && path) return () => this.commentRendered(path, rendered.text, quick);
 		return null;
 	}
 
@@ -342,16 +380,21 @@ export class CommentsUi {
 		}
 		const rect = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
 		this.hideFloating();
-		const btn = document.body.createDiv({ cls: "dh-cmt-float" });
-		setIcon(btn.createSpan(), "message-square-plus");
-		btn.createSpan({ text: "Комментировать" });
-		btn.style.top = `${rect.bottom + 6}px`;
-		btn.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 180))}px`;
-		btn.onclick = () => {
-			this.hideFloating();
-			void this.commentRendered(path, rendered.text);
+		const bar = document.body.createDiv({ cls: "dh-cmt-float" });
+		const add = (icon: string, label: string, quick: boolean) => {
+			const btn = bar.createDiv({ cls: "dh-cmt-float-btn" });
+			setIcon(btn.createSpan(), icon);
+			btn.createSpan({ text: label });
+			btn.onclick = () => {
+				this.hideFloating();
+				void this.commentRendered(path, rendered.text, quick);
+			};
 		};
-		this.floating = btn;
+		add("message-square-plus", "Комментировать", false);
+		add("hash", "Быстрокоммент", true);
+		bar.style.top = `${rect.bottom + 6}px`;
+		bar.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 320))}px`;
+		this.floating = bar;
 	}
 
 	private hideFloating(): void {
@@ -359,7 +402,7 @@ export class CommentsUi {
 		this.floating = null;
 	}
 
-	private async commentRendered(path: string, selected: string): Promise<void> {
+	private async commentRendered(path: string, selected: string, quick = false): Promise<void> {
 		const file = this.app.vault.getAbstractFileByPath(path);
 		if (!(file instanceof TFile)) return;
 		const text = await this.app.vault.read(file);
@@ -368,10 +411,10 @@ export class CommentsUi {
 			new Notice("Не удалось найти выделенный фрагмент в текущей версии документа");
 			return;
 		}
-		await this.commentEditor(file, text, r.from, r.to);
+		await this.commentEditor(file, text, r.from, r.to, quick);
 	}
 
-	async commentEditor(file: TFile, text: string, from: number, to: number): Promise<void> {
+	async commentEditor(file: TFile, text: string, from: number, to: number, quick = false): Promise<void> {
 		if (from === to) {
 			const ls = text.lastIndexOf("\n", from - 1) + 1;
 			const le = text.indexOf("\n", from);
@@ -383,9 +426,20 @@ export class CommentsUi {
 			return;
 		}
 		const anchor = makeAnchor(text, from, to);
+		const author = this.plugin.settings.manualAuthor || "Я";
+		if (quick) {
+			const head = await this.plugin.history.head(file.path).catch(() => null);
+			const n = this.store.nextQuick(file.path);
+			const c = this.store.create(file.path, anchor, `Пометка ${n}`, author, "user", head ?? undefined, n);
+			new Notice(`Пометка ${n}`);
+			this.changed();
+			await this.openPanel(false);
+			void this.focus(c.id, false);
+			return;
+		}
 		new CommentModal(this.app, anchor.quote, "Комментарий", "", async (body) => {
 			const head = await this.plugin.history.head(file.path).catch(() => null);
-			const c = this.store.create(file.path, anchor, body, this.plugin.settings.manualAuthor || "Я", "user", head ?? undefined);
+			const c = this.store.create(file.path, anchor, body, author, "user", head ?? undefined);
 			this.changed();
 			await this.openPanel(false);
 			void this.focus(c.id, false);
@@ -589,7 +643,7 @@ export class CommentsView extends ItemView {
 		if (!placed.length) {
 			root.createDiv({
 				cls: "dh-cmt-empty",
-				text: "Комментариев нет. Выдели текст и нажми «Комментировать» (меню по правому клику в редакторе, кнопка у выделения в режиме чтения и в Markdown-diff, или команда).",
+				text: "Комментариев нет. Выдели текст и нажми «Комментировать» или «Быстрокоммент» (меню по правому клику в редакторе, кнопка у выделения в режиме чтения и в Markdown-diff, или команда).",
 			});
 			return;
 		}
@@ -599,6 +653,7 @@ export class CommentsView extends ItemView {
 
 	private card(parent: HTMLElement, c: DocComment, line: number | null): void {
 		const card = parent.createDiv({ cls: `dh-cmt-card dh-cmt-${c.status}`, attr: { "data-id": c.id } });
+		if (c.quick) card.createSpan({ cls: "dh-cmt-badge", text: `Пометка ${c.quick}` });
 		const q = card.createDiv({ cls: "dh-cmt-quote", text: clip(c.quote, 200) });
 		q.setAttr("aria-label", "Перейти к фрагменту");
 		q.onclick = () => void this.ui.reveal(c);
