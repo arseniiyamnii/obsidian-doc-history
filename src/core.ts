@@ -237,6 +237,14 @@ export class DocHistory {
 		return entry ? entry.split(/\s+/)[2] : null;
 	}
 
+	async diffCommits(from: string, to: string, algorithm: string, context: number): Promise<string | null> {
+		const [a, b] = await Promise.all([this.blobOf(from), this.blobOf(to)]);
+		if (!a || !b) return null;
+		const out = await this.git(["diff", "--no-color", "--no-ext-diff", "--text", `--diff-algorithm=${algorithm}`, `-U${context}`, a, b]);
+		const at = out.indexOf("\n@@");
+		return at < 0 ? "" : out.slice(at + 1).replace(/^(@@ [^@\n]+ @@).*$/gm, "$1");
+	}
+
 	async contentAt(commit: string): Promise<string> {
 		const blob = await this.blobOf(commit);
 		return blob ? this.git(["cat-file", "blob", blob]) : "";

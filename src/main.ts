@@ -4,6 +4,7 @@ import * as path from "path";
 import { DEFAULT_OPTIONS, DocHistory, HISTORY_DIR, SyncReport, errText } from "./core";
 import { isTracked } from "./tracked";
 import { DocHistoryView, VIEW_TYPE } from "./view";
+import type { InlineMode } from "./inline-diff";
 
 export interface DocHistorySettings {
 	manualAuthor: string;
@@ -12,8 +13,12 @@ export interface DocHistorySettings {
 	remoteUrl: string;
 	autoSyncMinutes: number;
 	outputFormat: "side-by-side" | "line-by-line";
+	inlineMode: InlineMode;
+	lineAlgorithm: LineAlgorithm;
 	gitBinary: string;
 }
+
+export type LineAlgorithm = "myers" | "minimal" | "patience" | "histogram";
 
 const DEFAULT_SETTINGS: DocHistorySettings = {
 	manualAuthor: "Я",
@@ -22,6 +27,8 @@ const DEFAULT_SETTINGS: DocHistorySettings = {
 	remoteUrl: "",
 	autoSyncMinutes: 0,
 	outputFormat: "side-by-side",
+	inlineMode: "smart",
+	lineAlgorithm: "histogram",
 	gitBinary: "git",
 };
 

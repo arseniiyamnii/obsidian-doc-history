@@ -3,12 +3,29 @@ import { createTwoFilesPatch, diffLines } from "diff";
 import { html as diffHtml } from "diff2html";
 import { ColorSchemeType } from "diff2html/lib/types";
 import type DocHistoryPlugin from "./main";
+import type { LineAlgorithm } from "./main";
+import { setInlineMode } from "./inline-diff";
+import type { InlineMode } from "./inline-diff";
 import { errText } from "./core";
 import type { CommitInfo } from "./core";
 
 export const VIEW_TYPE = "doc-history-view";
 
 const EMPTY = "__empty__";
+
+const INLINE_MODES: [InlineMode, string][] = [
+	["smart", "Подсветка: умная"],
+	["words", "Подсветка: по словам"],
+	["chars", "Подсветка: по буквам"],
+	["none", "Подсветка: только строки"],
+];
+
+const LINE_ALGORITHMS: [LineAlgorithm, string][] = [
+	["histogram", "Алгоритм: histogram"],
+	["patience", "Алгоритм: patience"],
+	["myers", "Алгоритм: myers"],
+	["minimal", "Алгоритм: minimal"],
+];
 
 interface Stats {
 	add: number;
@@ -171,6 +188,25 @@ export class DocHistoryView extends ItemView {
 				void this.renderDiff();
 			};
 		}
+		const settings = this.plugin.settings;
+		const inlineSel = ctrl.createEl("select", { cls: "dropdown dh-select" });
+		inlineSel.setAttr("aria-label", "Подсветка изменений внутри строки");
+		for (const [v, label] of INLINE_MODES) inlineSel.createEl("option", { value: v, text: label });
+		inlineSel.value = settings.inlineMode;
+		inlineSel.onchange = async () => {
+			settings.inlineMode = inlineSel.value as InlineMode;
+			await this.plugin.saveSettings();
+			void this.renderDiff();
+		};
+		const algoSel = ctrl.createEl("select", { cls: "dropdown dh-select" });
+		algoSel.setAttr("aria-label", "Алгоритм сравнения строк (git diff --diff-algorithm)");
+		for (const [v, label] of LINE_ALGORITHMS) algoSel.createEl("option", { value: v, text: label });
+		algoSel.value = settings.lineAlgorithm;
+		algoSel.onchange = async () => {
+			settings.lineAlgorithm = algoSel.value as LineAlgorithm;
+			await this.plugin.saveSettings();
+			void this.renderDiff();
+		};
 		const full = ctrl.createEl("button", { text: "Весь файл", cls: this.fullFile ? "is-active" : "" });
 		full.onclick = () => {
 			this.fullFile = !this.fullFile;
@@ -331,6 +367,16 @@ export class DocHistoryView extends ItemView {
 		const to = this.commits.find((c) => c.hash === this.toHash);
 		const from = this.commits.find((c) => c.hash === this.fromHash);
 		const [a, b] = await Promise.all([this.content(this.fromHash), this.content(this.toHash)]);
+		const { inlineMode, lineAlgorithm } = this.plugin.settings;
+		const context = this.fullFile ? 1e6 : 3;
+		let hunks: string | null = null;
+		if (this.fromHash && lineAlgorithm !== "myers" && a !== b) {
+			try {
+				hunks = await this.plugin.history.diffCommits(this.fromHash, this.toHash, lineAlgorithm, context);
+			} catch (e) {
+				console.warn("doc-history: git diff failed", errText(e));
+			}
+		}
 		if (seq !== this.renderSeq) return;
 
 		if (to) {
@@ -358,17 +404,18 @@ export class DocHistoryView extends ItemView {
 			this.diffEl.createDiv({ cls: "dh-empty", text: "Нет изменений между выбранными версиями" });
 			return;
 		}
-		const patch = createTwoFilesPatch(name, name, a, b, fromLabel, toLabel, {
-			context: this.fullFile ? 1e6 : 3,
-		});
+		const patch = hunks
+			? `--- ${name}\t${fromLabel}\n+++ ${name}\t${toLabel}\n${hunks}`
+			: createTwoFilesPatch(name, name, a, b, fromLabel, toLabel, { context });
 		const dark = document.body.classList.contains("theme-dark");
+		setInlineMode(inlineMode);
 		this.diffEl.innerHTML = diffHtml(patch, {
 			outputFormat: this.format,
 			drawFileList: false,
 			matching: "lines",
 			diffStyle: "word",
 			matchWordsThreshold: 0.35,
-			maxLineLengthHighlight: 20000,
+			maxLineLengthHighlight: inlineMode === "none" ? 0 : 20000,
 			colorScheme: dark ? ColorSchemeType.DARK : ColorSchemeType.LIGHT,
 		});
 	}

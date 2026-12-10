@@ -1,6 +1,7 @@
 import esbuild from "esbuild";
 import { builtinModules } from "node:module";
 import fs from "node:fs";
+import path from "node:path";
 
 const watch = process.argv.includes("--watch");
 
@@ -13,6 +14,15 @@ const css = () => {
 
 const cssPlugin = { name: "css", setup(b) { b.onEnd(css); } };
 
+const inlineDiffPlugin = {
+	name: "inline-diff",
+	setup(b) {
+		b.onResolve({ filter: /^diff$/ }, (args) =>
+			args.importer.includes("node_modules/diff2html/") ? { path: path.resolve("src/inline-diff.ts") } : undefined,
+		);
+	},
+};
+
 const plugin = {
 	entryPoints: ["src/main.ts"],
 	bundle: true,
@@ -23,7 +33,7 @@ const plugin = {
 	external: ["obsidian", "electron", ...builtinModules],
 	logLevel: "info",
 	sourcemap: watch ? "inline" : false,
-	plugins: [cssPlugin],
+	plugins: [cssPlugin, inlineDiffPlugin],
 };
 
 const cli = {
