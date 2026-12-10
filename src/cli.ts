@@ -342,6 +342,7 @@ async function main(): Promise<void> {
 			from = lines.slice(0, n - 1).reduce((a, l) => a + l.length + 1, 0);
 			to = from + lines[n - 1].length;
 		}
+		if (!text.slice(from, to).trim()) throw new Error("empty line: pick a line with text");
 		const c = doc.history.comments().create(doc.rel, makeAnchor(text, from, to), msg, DEFAULT_OPTIONS.claudeAuthor, "claude", (await doc.history.head(doc.rel)) ?? undefined);
 		console.log(`#${c.id}`);
 		return;

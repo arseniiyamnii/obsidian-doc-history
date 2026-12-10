@@ -2,6 +2,7 @@ import { StateEffect } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";
 import { App, ItemView, MarkdownView, Modal, Notice, TFile, WorkspaceLeaf, editorInfoField, setIcon } from "obsidian";
 import type DocHistoryPlugin from "./main";
+import { Margin, MarginActions, MarginItem } from "./margin";
 import { CommentStore, DocComment, Range, lineAt, locateLoose, makeAnchor, renderedNeedle, resolveAnchor } from "./comments";
 
 export const COMMENTS_VIEW = "doc-history-comments";
@@ -35,6 +36,21 @@ export class CommentsUi {
 	private floating: HTMLElement | null = null;
 	private listeners = new Set<(data: boolean) => void>();
 	lastPath: string | null = null;
+	readonly margins = new Set<Margin>();
+	private hostMargins = new WeakMap<HTMLElement, Margin>();
+	private readingTimer: number | null = null;
+	readonly marginActions: MarginActions = {
+		reveal: (c) => void this.reveal(c),
+		reply: (c) => void this.startReply(c),
+		resolve: (c) => {
+			this.store.reply(c.id, "", "", "user", true);
+			this.changed();
+		},
+		hover: (id) => {
+			document.querySelectorAll(".dh-cmt-hl-active").forEach((e) => e.removeClass("dh-cmt-hl-active"));
+			if (id) document.querySelectorAll(`.dh-cmt-hl[data-dh-cmt="${id}"]`).forEach((e) => e.addClass("dh-cmt-hl-active"));
+		},
+	};
 
 	constructor(readonly plugin: DocHistoryPlugin) {}
 
@@ -53,6 +69,7 @@ export class CommentsUi {
 		p.registerMarkdownPostProcessor((el, ctx) => this.decorateReading(el, ctx.sourcePath, ctx.getSectionInfo(el)));
 		p.addRibbonIcon("message-square", "Комментарии к документу", () => void this.openPanel());
 		p.addCommand({ id: "open-comments", name: "Открыть панель комментариев", callback: () => void this.openPanel() });
+		p.addCommand({ id: "toggle-margin", name: "Комментарии сбоку: показать/скрыть", callback: () => this.toggleMargin() });
 		p.addCommand({
 			id: "comment-selection",
 			name: "Комментировать выделение",
@@ -84,6 +101,8 @@ export class CommentsUi {
 			}),
 		);
 		p.registerEvent(this.app.workspace.on("active-leaf-change", () => this.trackActive()));
+		p.registerEvent(this.app.workspace.on("layout-change", () => this.scheduleReading()));
+		p.registerEvent(this.app.workspace.on("resize", () => this.scheduleReading()));
 		p.registerEvent(this.app.workspace.on("file-open", () => this.trackActive()));
 		p.registerDomEvent(document, "mouseup", (e) => window.setTimeout(() => this.onMouseUp(e), 10));
 		p.registerDomEvent(document, "mousedown", (e) => {
@@ -95,7 +114,87 @@ export class CommentsUi {
 
 	unload(): void {
 		this.hideFloating();
+		for (const m of this.margins) m.destroy();
+		this.margins.clear();
 	}
+
+	marginOn(): boolean {
+		return this.plugin.settings.commentsMargin !== false;
+	}
+
+	toggleMargin(): void {
+		this.plugin.settings.commentsMargin = !this.marginOn();
+		void this.plugin.saveSettings();
+		for (const m of this.margins) {
+			m.setEnabled(this.marginOn());
+			m.layout();
+		}
+		this.changed();
+	}
+
+	marginFor(host: HTMLElement, reserveOn: HTMLElement = host): Margin {
+		let m = this.hostMargins.get(host);
+		if (m && !m.el.isConnected) {
+			m.destroy();
+			this.margins.delete(m);
+			m = undefined;
+		}
+		if (!m) {
+			host.addClass("dh-margin-host");
+			m = new Margin(host, this.marginActions, reserveOn);
+			m.setEnabled(this.marginOn());
+			this.hostMargins.set(host, m);
+			this.margins.add(m);
+		}
+		return m;
+	}
+
+	dropMargin(host: HTMLElement): void {
+		const m = this.hostMargins.get(host);
+		if (!m) return;
+		m.destroy();
+		this.margins.delete(m);
+		this.hostMargins.delete(host);
+	}
+
+	domMargin(host: HTMLElement, path: string): void {
+		const m = this.marginFor(host);
+		const hostTop = host.getBoundingClientRect().top - host.scrollTop;
+		const items: MarginItem[] = this.forPath(path, false).map((c) => {
+			const hl = host.querySelector<HTMLElement>(`.dh-cmt-hl[data-dh-cmt="${c.id}"]`);
+			return { c, top: hl ? hl.getBoundingClientRect().top - hostTop : null };
+		});
+		m.update(items);
+	}
+
+	private scheduleReading(): void {
+		if (this.readingTimer) return;
+		this.readingTimer = window.setTimeout(() => {
+			this.readingTimer = null;
+			this.layoutReading();
+		}, 120);
+	}
+
+	private layoutReading(): void {
+		this.app.workspace.iterateAllLeaves((leaf) => {
+			const v = leaf.view;
+			if (!(v instanceof MarkdownView) || !v.file) return;
+			const host = v.previewMode.containerEl.querySelector<HTMLElement>(".markdown-preview-view");
+			if (!host) return;
+			if (v.getMode() !== "preview" || !this.plugin.tracked(v.file.path)) {
+				this.dropMargin(host);
+				return;
+			}
+			if (!this.hostMargins.has(host)) host.addEventListener("scroll", () => this.scheduleReading(), { passive: true });
+			this.domMargin(host, v.file.path);
+		});
+	}
+
+	private async startReply(c: DocComment): Promise<void> {
+		const view = await this.openPanel(true);
+		view?.startReply(c);
+	}
+
 
 	onChange(fn: (data: boolean) => void): () => void {
 		this.listeners.add(fn);
@@ -129,6 +228,7 @@ export class CommentsUi {
 		this.stamps = now;
 		this.refreshEditors();
 		if (!first) this.rerenderReading(changed);
+		this.scheduleReading();
 		for (const fn of this.listeners) fn(true);
 	}
 
@@ -162,9 +262,36 @@ export class CommentsUi {
 				decorations: DecorationSet = Decoration.none;
 				mapped = new Map<string, Range>();
 				timer: number | null = null;
+				margin: Margin | null = null;
+				ranges: { c: DocComment; from: number }[] = [];
 
-				constructor(view: EditorView) {
+				constructor(readonly view: EditorView) {
 					this.build(view);
+					this.place(view);
+				}
+
+				place(view: EditorView): void {
+					const top = view.dom.parentElement?.classList.contains("markdown-source-view");
+					if (!top || (!this.ranges.length && !this.margin)) return;
+					this.margin ??= ui.marginFor(view.scrollDOM);
+					const ranges = this.ranges;
+					view.requestMeasure({
+						read: (v) => {
+							const base = v.documentTop - v.scrollDOM.getBoundingClientRect().top + v.scrollDOM.scrollTop;
+							const scrollTop = v.scrollDOM.getBoundingClientRect().top - v.scrollDOM.scrollTop;
+							return ranges.map(({ c, from }) => {
+								if (from > v.state.doc.length) return { c, top: null };
+								const block = v.lineBlockAt(from);
+								const line = v.state.doc.lineAt(from);
+								if (block.from < line.from) {
+									const row = tableRow(v, block.from, block.to, line.number - v.state.doc.lineAt(block.from).number);
+									if (row) return { c, top: row.getBoundingClientRect().top - scrollTop };
+								}
+								return { c, top: block.top + base };
+							});
+						},
+						write: (items) => this.margin?.update(items),
+					});
 				}
 
 				path(view: EditorView): string | null {
@@ -179,10 +306,12 @@ export class CommentsUi {
 					}
 					const text = view.state.doc.toString();
 					const decos = [];
+					this.ranges = [];
 					for (const c of ui.forPath(path, false)) {
 						const r = this.mapped.get(c.id) ?? resolveAnchor(text, c);
 						if (!r || r.to <= r.from || r.to > text.length) continue;
 						decos.push(Decoration.mark({ class: "dh-cmt-hl", attributes: { "data-dh-cmt": c.id } }).range(r.from, r.to));
+						this.ranges.push({ c, from: r.from });
 						if (c.quick) decos.push(Decoration.widget({ widget: new QuickNum(c.quick, c.id), side: 1 }).range(r.to));
 					}
 					this.decorations = Decoration.set(decos, true);
@@ -207,6 +336,7 @@ export class CommentsUi {
 					}
 					if (refresh && !this.timer) this.mapped.clear();
 					if (u.docChanged || refresh) this.build(u.view);
+					if (u.docChanged || refresh || u.geometryChanged || u.heightChanged) this.place(u.view);
 				}
 
 				scheduleSave(view: EditorView, path: string): void {
@@ -227,6 +357,7 @@ export class CommentsUi {
 
 				destroy(): void {
 					if (this.timer) window.clearTimeout(this.timer);
+					if (this.margin) ui.dropMargin(this.view.scrollDOM);
 				}
 			},
 			{
@@ -245,6 +376,7 @@ export class CommentsUi {
 
 	private decorateReading(el: HTMLElement, sourcePath: string, info: { text: string; lineStart: number; lineEnd: number } | null): void {
 		if (!this.plugin.history || !sourcePath) return;
+		this.scheduleReading();
 		const list = this.forPath(sourcePath, false);
 		if (!list.length) return;
 		for (const c of list) {
@@ -259,8 +391,9 @@ export class CommentsUi {
 		}
 	}
 
-	decorateRendered(root: HTMLElement, path: string): void {
+	decorateRendered(root: HTMLElement, path: string, scroller?: HTMLElement): void {
 		for (const c of this.forPath(path, false)) this.highlightDom(root, c, "del");
+		if (scroller) window.requestAnimationFrame(() => this.domMargin(scroller, path));
 	}
 
 	private highlightDom(root: HTMLElement, c: DocComment, skipTag?: string): void {
@@ -460,6 +593,7 @@ export class CommentsUi {
 	async focus(id: string, revealPanel = true): Promise<void> {
 		const c = this.store.get(id);
 		if (!c) return;
+		if (revealPanel) for (const m of this.margins) if (m.expand(id)) return;
 		const view = await this.openPanel(revealPanel);
 		if (view) {
 			if (revealPanel) await this.app.workspace.revealLeaf(view.leaf);
@@ -513,6 +647,23 @@ export class CommentsUi {
 			}, 300);
 		}
 	}
+}
+
+function tableRow(v: EditorView, blockFrom: number, blockTo: number, lineIdx: number): HTMLElement | null {
+	for (const child of Array.from(v.contentDOM.children)) {
+		const table = child.querySelector("table");
+		if (!table) continue;
+		let pos = -1;
+		try {
+			pos = v.posAtDOM(child);
+		} catch {
+			continue;
+		}
+		if (pos < blockFrom || pos > blockTo) continue;
+		const rows = table.querySelectorAll("tr");
+		return (rows[lineIdx === 0 ? 0 : lineIdx - 1] as HTMLElement) ?? null;
+	}
+	return null;
 }
 
 function flash(el: HTMLElement): void {
@@ -746,6 +897,12 @@ export class CommentsView extends ItemView {
 			}
 		});
 		window.setTimeout(() => ta.focus(), 10);
+	}
+
+	startReply(c: DocComment): void {
+		this.replying = c.id;
+		this.editing = null;
+		this.focusComment(c);
 	}
 
 	focusComment(c: DocComment): void {

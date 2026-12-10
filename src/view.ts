@@ -439,9 +439,11 @@ export class DocHistoryView extends ItemView {
 			if (seq !== this.renderSeq) return;
 			this.diffEl.empty();
 			this.diffEl.appendChild(holder);
-			if (this.isShowingHead() && this.filePath) this.plugin.commentsUi?.decorateRendered(holder, this.filePath);
+			if (this.isShowingHead() && this.filePath) this.plugin.commentsUi?.decorateRendered(holder, this.filePath, this.diffEl);
+			else this.plugin.commentsUi?.dropMargin(this.diffEl);
 			return;
 		}
+		this.plugin.commentsUi?.dropMargin(this.diffEl);
 		const patch = hunks
 			? `--- ${name}\t${fromLabel}\n+++ ${name}\t${toLabel}\n${hunks}`
 			: createTwoFilesPatch(name, name, a, b, fromLabel, toLabel, { context });

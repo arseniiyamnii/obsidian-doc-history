@@ -17,6 +17,7 @@ export interface DocHistorySettings {
 	inlineMode: InlineMode;
 	lineAlgorithm: LineAlgorithm;
 	renderMarkdown: boolean;
+	commentsMargin: boolean;
 	gitBinary: string;
 }
 
@@ -32,6 +33,7 @@ const DEFAULT_SETTINGS: DocHistorySettings = {
 	inlineMode: "smart",
 	lineAlgorithm: "histogram",
 	renderMarkdown: false,
+	commentsMargin: true,
 	gitBinary: "git",
 };
 
@@ -307,6 +309,15 @@ class DocHistorySettingTab extends PluginSettingTab {
 						s.outputFormat = v as DocHistorySettings["outputFormat"];
 						await save();
 					}),
+			);
+
+		new Setting(containerEl)
+			.setName("Комментарии сбоку от текста")
+			.setDesc("Колонка с комментариями справа, на уровне строки. Скрывается, если окно узкое. Панель «Комментарии» работает всегда.")
+			.addToggle((t) =>
+				t.setValue(s.commentsMargin).onChange(async (v) => {
+					if (v !== this.plugin.commentsUi.marginOn()) this.plugin.commentsUi.toggleMargin();
+				}),
 			);
 
 		containerEl.createEl("h3", { text: "Синхронизация" });

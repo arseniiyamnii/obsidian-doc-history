@@ -722,3 +722,148 @@
 	justify-content: flex-end;
 	margin-top: 8px;
 }
+
+.dh-margin-host {
+	position: relative;
+}
+
+.cm-scroller.dh-with-margin,
+.markdown-preview-view.dh-with-margin {
+	padding-right: 290px !important;
+}
+
+.dh-diff.dh-with-margin {
+	padding-right: 290px;
+}
+
+.dh-margin {
+	position: absolute;
+	top: 0;
+	right: 10px;
+	width: 270px;
+	height: 0;
+	z-index: 5;
+	font-size: var(--font-ui-smaller);
+	font-family: var(--font-interface);
+	line-height: 1.4;
+	white-space: normal;
+}
+
+.dh-mc {
+	position: absolute;
+	left: 0;
+	right: 0;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-left: 3px solid rgba(var(--color-yellow-rgb), 0.85);
+	border-radius: var(--radius-s);
+	box-shadow: var(--shadow-s);
+	transition: top 0.12s ease-out;
+}
+
+.dh-mc-claude {
+	border-left-color: var(--color-purple);
+}
+
+.dh-mc-row {
+	display: none;
+	align-items: center;
+	gap: 4px;
+	height: 24px;
+	padding: 0 6px;
+	cursor: pointer;
+	color: var(--text-muted);
+}
+
+.dh-mc-row:hover {
+	color: var(--text-normal);
+}
+
+.dh-mc-chev svg {
+	width: 12px;
+	height: 12px;
+	transition: transform 0.1s;
+}
+
+.dh-mc-row-text {
+	flex: 1;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.dh-mc-count {
+	color: var(--text-faint);
+}
+
+.dh-mc.is-collapsed .dh-mc-row {
+	display: flex;
+}
+
+.dh-mc.is-collapsed .dh-mc-full {
+	display: none;
+}
+
+.dh-mc.is-collapsed.is-open {
+	z-index: 10;
+	box-shadow: var(--shadow-l);
+}
+
+.dh-mc.is-collapsed.is-open .dh-mc-full {
+	display: block;
+}
+
+.dh-mc.is-open .dh-mc-chev svg {
+	transform: rotate(90deg);
+}
+
+.dh-mc-full {
+	padding: 6px 8px;
+}
+
+.dh-mc-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--text-muted);
+}
+
+.dh-mc-head .dh-cmt-time {
+	margin-left: auto;
+}
+
+.dh-mc-text {
+	margin-top: 2px;
+	white-space: pre-wrap;
+	word-break: break-word;
+	color: var(--text-normal);
+	cursor: pointer;
+}
+
+.dh-mc-reply {
+	margin-top: 4px;
+	padding-left: 6px;
+	border-left: 2px solid var(--background-modifier-border);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.dh-mc-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 2px;
+	margin-top: 2px;
+}
+
+.dh-mc-actions .clickable-icon {
+	padding: 2px 4px;
+}
+
+.dh-mc .dh-cmt-num {
+	vertical-align: baseline;
+	margin: 0;
+}
+
+.dh-cmt-hl.dh-cmt-hl-active {
+	background: rgba(var(--color-yellow-rgb), 0.45);
+}
