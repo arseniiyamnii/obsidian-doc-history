@@ -38,7 +38,7 @@ interface Stats {
 
 export class DocHistoryView extends ItemView {
 	filePath: string | null = null;
-	follow = true;
+	follow = false;
 	commits: CommitInfo[] = [];
 	toHash: string | null = null;
 	fromHash: string | null = null;

@@ -198,12 +198,20 @@ export default class DocHistoryPlugin extends Plugin {
 		}
 	}
 
-	async openView(file?: TFile | null): Promise<void> {
-		const target = file ?? this.app.workspace.getActiveFile();
-		const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
-		const leaf = existing ?? this.app.workspace.getLeaf("tab");
-		await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: target?.path ?? null } });
-		this.app.workspace.revealLeaf(leaf);
+	async openView(file?: TFile | null): Promise<DocHistoryView | null> {
+		const ws = this.app.workspace;
+		const current = ws.getActiveViewOfType(DocHistoryView);
+		const target = file ?? ws.getActiveFile();
+		if (!target && current) return current;
+		const path = target?.path ?? null;
+		let leaf = ws.getLeavesOfType(VIEW_TYPE).find((l) => (l.view instanceof DocHistoryView ? l.view.filePath : l.getViewState().state?.file) === path) ?? null;
+		if (!leaf) {
+			leaf = ws.getLeaf("tab");
+			await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: path, follow: false } });
+		}
+		await ws.revealLeaf(leaf);
+		ws.setActiveLeaf(leaf, { focus: true });
+		return leaf.view instanceof DocHistoryView ? leaf.view : null;
 	}
 
 	scheduleAutoSync(): void {

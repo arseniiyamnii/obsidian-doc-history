@@ -713,10 +713,8 @@ export class CommentsUi {
 	async openVersion(c: DocComment): Promise<void> {
 		const file = this.app.vault.getAbstractFileByPath(c.path);
 		if (!(file instanceof TFile)) return;
-		await this.plugin.openView(file);
-		const leaf = this.app.workspace.getLeavesOfType(HISTORY_VIEW)[0];
-		const v = leaf?.view as unknown as { showComment?: (c: DocComment) => Promise<void> } | undefined;
-		await v?.showComment?.(c);
+		const v = await this.plugin.openView(file);
+		await v?.showComment(c);
 	}
 
 	async reveal(c: DocComment): Promise<void> {
