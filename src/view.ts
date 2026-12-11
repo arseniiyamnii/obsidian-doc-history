@@ -133,11 +133,10 @@ export class DocHistoryView extends ItemView {
 	}
 
 	getState(): Record<string, unknown> {
-		return { file: this.filePath, follow: this.follow };
+		return { file: this.filePath };
 	}
 
 	async setState(state: { file?: string | null; follow?: boolean }, result: ViewStateResult): Promise<void> {
-		if (typeof state?.follow === "boolean") this.follow = state.follow;
 		if (state?.file !== undefined) await this.setFile(state.file ?? null);
 		await super.setState(state, result);
 	}

@@ -204,7 +204,7 @@ export default class DocHistoryPlugin extends Plugin {
 		const target = file ?? ws.getActiveFile();
 		if (!target && current) return current;
 		const path = target?.path ?? null;
-		let leaf = ws.getLeavesOfType(VIEW_TYPE).find((l) => (l.view instanceof DocHistoryView ? l.view.filePath : l.getViewState().state?.file) === path) ?? null;
+		let leaf = ws.getLeavesOfType(VIEW_TYPE).find((l) => (l.view instanceof DocHistoryView ? !l.view.follow && l.view.filePath === path : l.getViewState().state?.file === path)) ?? null;
 		if (!leaf) {
 			leaf = ws.getLeaf("tab");
 			await leaf.setViewState({ type: VIEW_TYPE, active: true, state: { file: path, follow: false } });
