@@ -6,7 +6,9 @@ import { Track, TrackItem } from "./margin";
 import {
 	CommentStore,
 	DocComment,
+	Context,
 	Range,
+	contextScore,
 	homeIndex,
 	lineAt,
 	locateLoose,
@@ -22,37 +24,31 @@ const HISTORY_VIEW = "doc-history-view";
 const refreshEffect = StateEffect.define<null>();
 const DROP = "*_~=`[]|#>\\!^";
 const BLOCKS = "p,li,td,th,h1,h2,h3,h4,h5,h6,div,pre,blockquote,tr";
-function squash(s: string): string {
-	let out = "";
-	for (const ch of s.toLowerCase()) if (!/\s/.test(ch) && !DROP.includes(ch)) out += ch;
-	return out;
-}
-
-function around(text: string, r: Range): { before: string; after: string } {
+function around(text: string, r: Range): Context {
 	return { before: text.slice(Math.max(0, r.from - 80), r.from), after: text.slice(r.to, r.to + 80) };
 }
 
-function pickOccurrence(flat: string, needle: string, ctx?: { before: string; after: string }): number {
+function pickOccurrence(flat: string, needle: string, ctx?: Context): number {
 	let at = flat.indexOf(needle);
 	if (at < 0 || !ctx) return at;
-	const before = squash(ctx.before);
-	const after = squash(ctx.after);
 	let best = at;
 	let bestScore = -1;
 	for (; at >= 0; at = flat.indexOf(needle, at + 1)) {
-		const fb = squash(flat.slice(Math.max(0, at - 200), at));
-		const fa = squash(flat.slice(at + needle.length, at + needle.length + 200));
-		let score = 0;
-		while (score < before.length && score < fb.length && before[before.length - 1 - score] === fb[fb.length - 1 - score]) score++;
-		let k = 0;
-		while (k < after.length && k < fa.length && after[k] === fa[k]) k++;
-		score += k;
+		const score = contextScore(ctx, flat.slice(Math.max(0, at - 200), at), flat.slice(at + needle.length, at + needle.length + 200));
 		if (score > bestScore) {
 			bestScore = score;
 			best = at;
 		}
 	}
 	return best;
+}
+
+const SEL_DROP = "del, .dh-md-del, .d2h-del, .d2h-info, .d2h-code-linenumber, .d2h-code-side-linenumber, .d2h-code-line-prefix";
+
+function fragText(frag: DocumentFragment): string {
+	frag.querySelectorAll(SEL_DROP).forEach((n) => n.remove());
+	const lines = Array.from(frag.querySelectorAll(".d2h-code-line-ctn")).map((n) => n.textContent ?? "");
+	return lines.length ? lines.join("\n") : (frag.textContent ?? "");
 }
 
 export const MD_SKIP = "del, .dh-md-del, .dh-md-gap";
@@ -526,7 +522,7 @@ export class CommentsUi {
 		needle: string,
 		raw: boolean,
 		skip: string | null,
-		ctx?: { before: string; after: string },
+		ctx?: Context,
 	): HTMLElement | null {
 		if (!needle) return null;
 		const nodes: Text[] = [];
@@ -605,7 +601,7 @@ export class CommentsUi {
 		return first;
 	}
 
-	private selectedRenderedText(): { text: string; container: HTMLElement } | null {
+	private selectedRenderedText(): { text: string; container: HTMLElement; ctx: Context } | null {
 		const sel = window.getSelection();
 		if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
 		const range = sel.getRangeAt(0);
@@ -614,11 +610,16 @@ export class CommentsUi {
 		if (!container) return null;
 		const startEl = range.startContainer instanceof HTMLElement ? range.startContainer : range.startContainer.parentElement;
 		if (container.hasClass("d2h-wrapper") && startEl?.closest(".d2h-files-diff > .d2h-file-side-diff:first-child")) return null;
-		const frag = range.cloneContents();
-		frag.querySelectorAll("del, .dh-md-del, .d2h-del, .d2h-info, .d2h-code-linenumber, .d2h-code-side-linenumber, .d2h-code-line-prefix").forEach((n) => n.remove());
-		const lines = Array.from(frag.querySelectorAll(".d2h-code-line-ctn")).map((n) => n.textContent ?? "");
-		const text = (lines.length ? lines.join("\n") : (frag.textContent ?? "")).trim();
-		return text ? { text, container } : null;
+		const text = fragText(range.cloneContents()).trim();
+		if (!text) return null;
+		const pre = document.createRange();
+		pre.setStart(container, 0);
+		pre.setEnd(range.startContainer, range.startOffset);
+		const post = document.createRange();
+		post.setStart(range.endContainer, range.endOffset);
+		post.setEnd(container, container.childNodes.length);
+		const ctx = { before: fragText(pre.cloneContents()).slice(-200), after: fragText(post.cloneContents()).slice(0, 200) };
+		return { text, container, ctx };
 	}
 
 	private selectionTarget(quick: boolean): (() => Promise<void>) | null {
@@ -630,7 +631,7 @@ export class CommentsUi {
 		}
 		const rendered = this.selectedRenderedText();
 		const path = rendered ? this.pathForContainer(rendered.container) : null;
-		if (rendered && path) return () => this.commentRendered(path, rendered.text, quick);
+		if (rendered && path) return () => this.commentRendered(path, rendered.text, quick, rendered.ctx);
 		return null;
 	}
 
@@ -654,7 +655,7 @@ export class CommentsUi {
 			return;
 		}
 		const rect = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
-		this.showFloating(rect, (quick) => void this.commentRendered(path, rendered.text, quick));
+		this.showFloating(rect, (quick) => void this.commentRendered(path, rendered.text, quick, rendered.ctx));
 	}
 
 	private showFloating(rect: DOMRect, pick: (quick: boolean) => void): void {
@@ -681,11 +682,11 @@ export class CommentsUi {
 		this.floating = null;
 	}
 
-	private async commentRendered(path: string, selected: string, quick = false): Promise<void> {
+	private async commentRendered(path: string, selected: string, quick = false, ctx?: Context): Promise<void> {
 		const file = this.app.vault.getAbstractFileByPath(path);
 		if (!(file instanceof TFile)) return;
 		const text = await this.app.vault.read(file);
-		const r = locateLoose(text, selected);
+		const r = locateLoose(text, selected, undefined, ctx);
 		if (!r) {
 			new Notice("Не удалось найти выделенный фрагмент в текущей версии документа");
 			return;

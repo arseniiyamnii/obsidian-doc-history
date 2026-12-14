@@ -293,7 +293,27 @@ function normalizeQuote(q: string): string {
 	return stripMarkdown(q).text.trim();
 }
 
-export function locateLoose(src: string, quote: string, near?: number): Range | null {
+export type Context = { before: string; after: string };
+
+export function squash(s: string): string {
+	let out = "";
+	for (const ch of s.toLowerCase()) if (!/\s/.test(ch) && !"*_~=`[]|#>\\!^".includes(ch)) out += ch;
+	return out;
+}
+
+export function contextScore(ctx: Context, before: string, after: string): number {
+	const a = squash(ctx.before);
+	const b = squash(before);
+	let score = 0;
+	while (score < a.length && score < b.length && a[a.length - 1 - score] === b[b.length - 1 - score]) score++;
+	const c = squash(ctx.after);
+	const d = squash(after);
+	let k = 0;
+	while (k < c.length && k < d.length && c[k] === d[k]) k++;
+	return score + k;
+}
+
+export function locateLoose(src: string, quote: string, near?: number, ctx?: Context): Range | null {
 	const needle = normalizeQuote(quote);
 	if (!needle) return null;
 	const s = stripMarkdown(src);
@@ -302,12 +322,16 @@ export function locateLoose(src: string, quote: string, near?: number): Range | 
 	for (let at = s.text.indexOf(needle); at >= 0; at = s.text.indexOf(needle, at + 1)) {
 		const from = s.map[at];
 		const to = s.map[at + needle.length - 1] + 1;
-		const dist = near === undefined ? 0 : Math.abs(from - near);
+		const dist = ctx
+			? -contextScore(ctx, s.text.slice(Math.max(0, at - 200), at), s.text.slice(at + needle.length, at + needle.length + 200))
+			: near === undefined
+				? 0
+				: Math.abs(from - near);
 		if (dist < bestDist) {
 			bestDist = dist;
 			best = { from, to };
 		}
-		if (near === undefined) break;
+		if (near === undefined && !ctx) break;
 	}
 	return best;
 }
