@@ -22,6 +22,39 @@ const HISTORY_VIEW = "doc-history-view";
 const refreshEffect = StateEffect.define<null>();
 const DROP = "*_~=`[]|#>\\!^";
 const BLOCKS = "p,li,td,th,h1,h2,h3,h4,h5,h6,div,pre,blockquote,tr";
+function squash(s: string): string {
+	let out = "";
+	for (const ch of s.toLowerCase()) if (!/\s/.test(ch) && !DROP.includes(ch)) out += ch;
+	return out;
+}
+
+function around(text: string, r: Range): { before: string; after: string } {
+	return { before: text.slice(Math.max(0, r.from - 80), r.from), after: text.slice(r.to, r.to + 80) };
+}
+
+function pickOccurrence(flat: string, needle: string, ctx?: { before: string; after: string }): number {
+	let at = flat.indexOf(needle);
+	if (at < 0 || !ctx) return at;
+	const before = squash(ctx.before);
+	const after = squash(ctx.after);
+	let best = at;
+	let bestScore = -1;
+	for (; at >= 0; at = flat.indexOf(needle, at + 1)) {
+		const fb = squash(flat.slice(Math.max(0, at - 200), at));
+		const fa = squash(flat.slice(at + needle.length, at + needle.length + 200));
+		let score = 0;
+		while (score < before.length && score < fb.length && before[before.length - 1 - score] === fb[fb.length - 1 - score]) score++;
+		let k = 0;
+		while (k < after.length && k < fa.length && after[k] === fa[k]) k++;
+		score += k;
+		if (score > bestScore) {
+			bestScore = score;
+			best = at;
+		}
+	}
+	return best;
+}
+
 export const MD_SKIP = "del, .dh-md-del, .dh-md-gap";
 export const D2H_SKIP =
 	"del, .d2h-del, .d2h-info, .d2h-code-linenumber, .d2h-code-side-linenumber, .d2h-code-line-prefix, .d2h-file-header, .d2h-emptyplaceholder, .d2h-files-diff > .d2h-file-side-diff:first-child";
@@ -321,8 +354,8 @@ export class CommentsUi {
 			const slice = text.slice(r.from, r.to);
 			const el =
 				mode === "md"
-					? this.highlightDom(root, c, renderedNeedle(slice), false, MD_SKIP)
-					: this.highlightDom(root, c, rawNeedle(slice), true, D2H_SKIP);
+					? this.highlightDom(root, c, renderedNeedle(slice), false, MD_SKIP, around(text, r))
+					: this.highlightDom(root, c, rawNeedle(slice), true, D2H_SKIP, around(text, r));
 			if (el) out.push({ c, state: "placed", el });
 			else
 				out.push({
@@ -483,11 +516,18 @@ export class CommentsUi {
 				if (endLine < info.lineStart || line > info.lineEnd) continue;
 			}
 			if (el.querySelector(`[data-dh-cmt="${c.id}"]`)) continue;
-			this.highlightDom(el, c, renderedNeedle(c.quote), false, null);
+			this.highlightDom(el, c, renderedNeedle(c.quote), false, null, { before: c.prefix, after: c.suffix });
 		}
 	}
 
-	highlightDom(root: HTMLElement, c: DocComment, needle: string, raw: boolean, skip: string | null): HTMLElement | null {
+	highlightDom(
+		root: HTMLElement,
+		c: DocComment,
+		needle: string,
+		raw: boolean,
+		skip: string | null,
+		ctx?: { before: string; after: string },
+	): HTMLElement | null {
 		if (!needle) return null;
 		const nodes: Text[] = [];
 		const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
@@ -523,7 +563,7 @@ export class CommentsUi {
 				map.push({ node, off: i });
 			}
 		}
-		const at = flat.indexOf(needle);
+		const at = pickOccurrence(flat, needle, ctx);
 		if (at < 0) return null;
 		const start = map[at];
 		const end = map[at + needle.length - 1];
